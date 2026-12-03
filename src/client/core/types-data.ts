@@ -228,12 +228,20 @@ export interface ChannelRates {
   /** 该通道所有模型币种一致时给出，混合（官方价 CNY + 聚合价 USD）时为 null —— 不猜。 */
   currency: string | null
   models: ModelRateRow[]
+  /** 该窗口内命中的模型总数（tokens 降序，`models` 只给前 limit 个）。 */
+  totalModels?: number
+  /** `models` 是否被 limit 截断（界面据此说明「仅显示前 N 个」）。 */
+  truncated?: boolean
 }
 
-/** `/rates`：近 N 天每个通道用到的模型单价表。 */
+/** `/rates`：窗口 + 顶部筛选下每个通道用到的模型单价表。 */
 export interface RatesResponse {
   from: string
   to: string
+  /** 模型条数上限（服务端回显，界面用来解释截断）。 */
+  limit?: number
+  /** 项目筛选下台账不完整（与 `/usage` 同一标记）。 */
+  officialIncomplete?: boolean
   channels: ChannelRates[]
 }
 

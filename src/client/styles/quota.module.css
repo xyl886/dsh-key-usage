@@ -101,3 +101,10 @@
 @media (pointer: coarse) {
   .chanHeadButton { min-height: 40px; }
 }
+/* 截断说明：模型数超过上限时如实标出「只显示前 N 个」，不静默省略 */
+.rateTruncated { color: var(--dsw-alias-label-tertiary, #67676f); font-size: 13px; line-height: 1.7; margin-top: 8px; }
+
+/* 窄屏（≤480）：浮层里的单价表放不下 7 列，缓存两档收起来（数值仍在成本格 title 里可查） */
+@media (max-width: 480px) {
+  .rateCacheCell { display: none; }
+}

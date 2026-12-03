@@ -13,7 +13,7 @@ import { isEnglish, t, useT } from '../core/i18n.ts'
 import { logWarn } from '../core/log.ts'
 import { serverText } from '../core/serverText.ts'
 import { costSourceHintOf, COST_SOURCE_HINTS, type CostSource } from '../core/pricing.ts'
-import type { Channel, ChannelRates, ModelRateRow, QuotaProvider, RatesResponse, SnapshotQuotaOutcome } from '../core/types.ts'
+import type { AnchorRect, Channel, ChannelRates, ModelRateRow, QuotaProvider, RatesResponse, SnapshotQuotaOutcome } from '../core/types.ts'
 import { CostSourceChip } from '../components/CostSourceChip.tsx'
 import styles from '../styles/shared.module.css'
 import quotaStyles from '../styles/quota.module.css'
@@ -66,8 +66,11 @@ export function QuotaTab(props: {
   reloadToken: number
   /** 刷新价目成功后通知页面重取 /pricing 与用量（成本整体重算）。 */
   onPricingReload: () => void
-  /** 点卡片标题时打开「通道明细」弹窗（整页模式用）；不传则退回原地在卡片下方展开。 */
-  onOpenProvider?: (provider: string) => void
+  /** 点卡片标题时打开锚定浮层（整页模式用）；不传则退回原地在卡片下方展开。 */
+  onOpenProvider?: (provider: string, anchor: AnchorRect) => void
+  /** 由页壳统一取好的单价表（跟随顶部筛选）；不传时本组件自己按近 30 天取一次（浮层 / 旧调用方兜底）。 */
+  rates?: RatesResponse | null
+  ratesLoading?: boolean
 }): ReactNode {
   /** 取词：宿主切语言时重渲染（模块级辅助函数直接用 import 的 t） */
   const t = useT()
@@ -75,20 +78,21 @@ export function QuotaTab(props: {
   const instanceId = useId()
   const display = useCurrencyDisplay()
 
-  const [rates, setRates] = useState<RatesResponse | null>(null)
-  const [ratesLoading, setRatesLoading] = useState(true)
+  const [ownRates, setOwnRates] = useState<RatesResponse | null>(null)
+  const [ownRatesLoading, setOwnRatesLoading] = useState(true)
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null)
-  // 单价表：近 30 天用到的模型（刷新价目后价目层变了，要重取）
+  // 单价表：页壳没给就自己取（浮层 / 旧调用方兜底）；给了就跟着页壳的筛选走，不再单独请求
   useEffect(() => {
+    if (props.rates !== undefined) return
     let cancelled = false
-    setRatesLoading(true)
-    void loadRates(30, 20).then((result) => {
+    setOwnRatesLoading(true)
+    void loadRates({ limit: 20 }).then((result) => {
       if (cancelled) return
-      setRates(result)
-      setRatesLoading(false)
+      setOwnRates(result)
+      setOwnRatesLoading(false)
     })
     return () => { cancelled = true }
-  }, [props.reloadToken])
+  }, [props.reloadToken, props.rates])
 
   /**
    * 通道级失败原因进系统日志：卡片上只留更新时间，上游错误（含未配置 Key）摊在卡片里既挤又没人读，
@@ -115,9 +119,13 @@ export function QuotaTab(props: {
     if (failed.length > 0) logWarn('quota', t('quota.liveFailedShort') + ' · ' + String(failed.length) + ' 个通道', failed.join('、'))
   }, [props.channels, props.quotas, props.quotaOutcome, t])
 
+  // 外部（页壳，已跟随顶部筛选）优先；没有外部数据时用本组件自己取的近 30 天兜底
+  const rates = props.rates !== undefined ? props.rates : ownRates
+  const ratesLoading = props.rates !== undefined ? (props.ratesLoading ?? false) : ownRatesLoading
   const rateChannels: ChannelRates[] = Array.isArray(rates?.channels) ? rates.channels : []
+  const rateChannelOf = (provider: string): ChannelRates | undefined => rateChannels.find((item) => item.provider === provider)
   const rateRowsOf = (provider: string): ModelRateRow[] => {
-    const entry = rateChannels.find((item) => item.provider === provider)
+    const entry = rateChannelOf(provider)
     return entry === undefined || !Array.isArray(entry.models) ? [] : entry.models
   }
   // 通道显隐由页头的全局「通道」筛选决定，本页不再自带筛选条
@@ -153,9 +161,13 @@ export function QuotaTab(props: {
                   aria-expanded={openProvider === card.provider}
                   aria-controls={openProvider === card.provider ? drawerId : undefined}
                   title={t('quota.ratesHint')}
-                  onClick={() => {
-                    if (props.onOpenProvider !== undefined) props.onOpenProvider(card.provider as string)
-                    else setExpandedProvider((previous) => (previous === card.provider ? null : card.provider))
+                  onClick={(event) => {
+                    if (props.onOpenProvider !== undefined) {
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      props.onOpenProvider(card.provider as string, {
+                        top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
+                      })
+                    } else setExpandedProvider((previous) => (previous === card.provider ? null : card.provider))
                   }}
                 >
                   {cardHeadOf(card)}
@@ -180,6 +192,7 @@ export function QuotaTab(props: {
           </div>
           <RateTable
             rows={rateRowsOf(openChannel.provider)}
+            truncated={rateChannelOf(openChannel.provider)?.truncated === true}
             loading={ratesLoading}
             failureText={rates === null ? (failureReasonOf(RATES_PATH) ?? t('quota.noResponse')) : null}
             display={display.display}
@@ -390,6 +403,8 @@ function RateTable(props: {
   display: DisplayCurrency
   /** 折算口径（`1 USD = 7.10 CNY · 来源 · 时间`）；没取到汇率时为 null。 */
   range: { from: string; to: string } | null
+  /** 该通道模型数超过上限、表格只显示前 N 个。 */
+  truncated?: boolean
 }): ReactNode {
   if (props.rows.length === 0) {
     return (
@@ -408,13 +423,13 @@ function RateTable(props: {
       <div className={quotaStyles.rateHead}>
         {t('quota.priceUnit')}（{t('unit.perMillion')} · {DISPLAY_CURRENCY_SYMBOLS[props.display]}）
         {offPeakNow ? t('q.offPeakNow') : ''}
-        {props.range === null ? '' : t('q.ratesRange')}
+        {props.range === null ? '' : ' · ' + props.range.from + ' ~ ' + props.range.to}
       </div>
       <div className={quotaStyles.rateScroll}>
         <div className={uiStyles.tableScroll}><table className={quotaStyles.rateTable}>
           <thead>
             <tr>
-              <th>{t('m.model')}</th><th>{t('c.input')}</th><th>{t('c.cacheRead')}</th><th>{t('d.cacheWrite')}</th><th>{t('c.output')}</th>
+              <th>{t('m.model')}</th><th>{t('c.input')}</th><th className={quotaStyles.rateCacheCell}>{t('c.cacheRead')}</th><th className={quotaStyles.rateCacheCell}>{t('d.cacheWrite')}</th><th>{t('c.output')}</th>
               <th>{t('quota.tokensColumn')}</th><th>{t('c.cost')}</th>
             </tr>
           </thead>
@@ -436,8 +451,8 @@ function RateTable(props: {
                     ? (
                       <>
                         <td>{rateCellText(row.currency, rates.input)}</td>
-                        <td>{rateCellText(row.currency, rates.cacheRead)}</td>
-                        <td>{rateCellText(row.currency, rates.cacheWrite)}</td>
+                        <td className={quotaStyles.rateCacheCell}>{rateCellText(row.currency, rates.cacheRead)}</td>
+                        <td className={quotaStyles.rateCacheCell}>{rateCellText(row.currency, rates.cacheWrite)}</td>
                         <td>{rateCellText(row.currency, rates.output)}</td>
                       </>
                     )
@@ -459,6 +474,7 @@ function RateTable(props: {
           </tbody>
         </table></div>
       </div>
+      {props.truncated === true && <div className={quotaStyles.rateTruncated}>{t('quota.ratesTruncated', { count: props.rows.length })}</div>}
     </>
   )
 }

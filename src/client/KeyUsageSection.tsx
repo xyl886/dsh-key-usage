@@ -1,6 +1,6 @@
 /** 「使用情况」页外壳：Tab 路由、筛选状态与取数（会话类数据切到对应 Tab 时才首次拉取）。 */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import { loadChannels, loadHeatmap, loadHourly, loadModels, loadModelsWindow, loadProjects, loadProjectsWindow, loadPrompts, loadQuota, loadSessions, loadSnapshot, loadSummary, loadTools, loadUsage, refreshAll, REFRESH_PATH , loadUpdate, skipUpdate } from './core/api.ts'
+import { loadChannels, loadHeatmap, loadHourly, loadModels, loadModelsWindow, loadProjects, loadProjectsWindow, loadPrompts, loadQuota, loadRates, loadSessions, loadSnapshot, loadSummary, loadTools, loadUsage, refreshAll, REFRESH_PATH , loadUpdate, skipUpdate } from './core/api.ts'
 import { useCurrencyDisplay } from './core/currency.ts'
 import { isoDate, shiftedIsoDate } from './core/format.ts'
 import { selectionOf } from './core/filter-selection.ts'
@@ -15,6 +15,7 @@ import { UsageHead } from './components/UsageHead.tsx'
 import { UsageFilters } from './components/UsageFilters.tsx'
 import { TABS, UsageTabs } from './components/UsageTabs.tsx'
 import { Dialog } from './components/ui/Dialog.tsx'
+import { Popover } from './components/ui/Popover.tsx'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog.tsx'
 import { OverviewTab } from './tabs/OverviewTab.tsx'
 import { DetailTab, type RangeKey } from './tabs/DetailTab.tsx'
@@ -30,6 +31,8 @@ import type {
   ModelsResponse,
   ProjectsResponse,
   PromptsResponse,
+  AnchorRect,
+  RatesResponse,
   QuotaProvider,
   SessionsResponse,
   SnapshotQuotaOutcome,
@@ -114,7 +117,11 @@ export function KeyUsageSection() {
   /** 设置弹窗：币种、汇率、价目的来源与刷新都收在这里，页面里只留结论。 */
   const [showSettings, setShowSettings] = useState(false)
   /** 总览的通道行点击：余额/配额 + 单价表放进弹窗（原来的「余额与配额」Tab 已移除） */
-  const [quotaDialog, setQuotaDialog] = useState<string | null>(null)
+  /** 额度卡片点开的浮层：通道 + 触发元素的外接矩形（贴卡片弹出，不再是居中模态）。 */
+  const [quotaPopover, setQuotaPopover] = useState<{ provider: string; anchor: AnchorRect } | null>(null)
+  /** 单价表：窗口与项目 / 模型筛选一起取（同一份数据供卡片「未计价」计数与浮层表格共用）。 */
+  const [rates, setRates] = useState<RatesResponse | null>(null)
+  const [ratesLoading, setRatesLoading] = useState(true)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
   /** 取词函数：宿主切语言时 useT 触发重渲染，文案跟着切 */
   const t = useT()
@@ -371,6 +378,31 @@ export function KeyUsageSection() {
 
   /** 是否已经知道数据可用范围（range='total' 的窗口起点要靠它；布尔化避免每次回填都触发重取）。 */
   const hasAvailable = available !== null
+
+  /**
+   * 单价表跟随顶部筛选：窗口 = bounds，项目 / 模型取多选值（项目 sentinel 还原成空串）。
+   * 卡片上的「未计价 N 个模型」与浮层里的单价 / 成本共用这一份，避免两处口径不同。
+   */
+  useEffect(() => {
+    let cancelled = false
+    const chosenProjects = selectionOf(projectFilter)
+    const projectParam = chosenProjects.length === 0
+      ? ''
+      : chosenProjects.map((value) => value === ORPHAN_PROJECT_VALUE ? '' : value).join(',')
+    setRatesLoading(true)
+    void loadRates({
+      from: bounds.from,
+      to: bounds.to,
+      project: projectParam,
+      model: selectionOf(modelFilter).join(','),
+      limit: 20,
+    }).then((result) => {
+      if (cancelled) return
+      setRates(result)
+      setRatesLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [bounds.from, bounds.to, projectFilter, modelFilter, pricingRevision])
 
   /**
    * 工具段跟随顶部筛选：窗口 = bounds，项目 / 模型取多选值（项目 sentinel 还原成空串，
@@ -692,7 +724,9 @@ export function KeyUsageSection() {
         {wants('quota') && (
           <section className={styles.pageSection} id="sec-quota">
             <QuotaTab
-              onOpenProvider={(provider) => setQuotaDialog(provider)}
+              onOpenProvider={(provider, anchor) => setQuotaPopover({ provider, anchor })}
+              rates={rates}
+              ratesLoading={ratesLoading}
               channels={selectedChannels}
               quotas={selectedQuotas}
               quotaOutcome={quotaOutcome}
@@ -719,7 +753,6 @@ export function KeyUsageSection() {
               models={models}
               tooltip={tooltip}
               onOpenDetail={(provider) => { setChannelFilter(provider); goSection('detail') }}
-              onOpenChannel={setQuotaDialog}
               onPickDay={(date) => { setRange('custom'); setCustomFrom(date); setCustomTo(date); goSection('detail') }}
               projectFilter={projectFilter}
               modelFilter={modelFilter}
@@ -807,17 +840,23 @@ export function KeyUsageSection() {
         </Dialog>)}
 
 
-      {quotaDialog !== null && (
-        <Dialog title={t('nav.quota')} closeLabel={t('action.close')} onClose={() => setQuotaDialog(null)}>
+      {quotaPopover !== null && (
+        <Popover
+          anchor={quotaPopover.anchor}
+          ariaLabel={t('nav.quota')}
+          onClose={() => setQuotaPopover(null)}
+        >
           <QuotaTab
-            onlyProvider={quotaDialog}
-          channels={channels}
-          quotas={quotas}
-          quotaOutcome={quotaOutcome}
-          reloadToken={pricingRevision}
-          onPricingReload={() => setPricingRevision((previous) => previous + 1)}
-        />
-        </Dialog>
+            onlyProvider={quotaPopover.provider}
+            channels={channels}
+            quotas={quotas}
+            quotaOutcome={quotaOutcome}
+            reloadToken={pricingRevision}
+            rates={rates}
+            ratesLoading={ratesLoading}
+            onPricingReload={() => setPricingRevision((previous) => previous + 1)}
+          />
+        </Popover>
       )}
 
       <TooltipView tooltip={tooltip.tooltip} />

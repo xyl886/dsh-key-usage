@@ -384,3 +384,10 @@ export type {
   SnapshotQuotaProvider,
   SnapshotQuotaOutcome,
 } from './types-data.ts'
+/** 触发元素的外接矩形（getBoundingClientRect() 的四个边），锚定浮层定位用。 */
+export interface AnchorRect {
+  top: number
+  bottom: number
+  left: number
+  right: number
+}

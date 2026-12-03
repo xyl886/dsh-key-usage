@@ -1,0 +1,25 @@
+/* 锚定浮层：贴触发元素弹出；窄屏改成底部抽屉（不遮住整屏，也便于触控关闭）。 */
+.panel {
+  position: fixed;
+  top: var(--popover-top, 0);
+  left: var(--popover-left, 0);
+  z-index: 80;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 16px));
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2, #2c2c34);
+  border-radius: 16px;
+  background: var(--dsw-alias-bg-layer-2, #1d1d22);
+  box-shadow: var(--dsw-shadow-lv2, 0 8px 24px rgba(0, 0, 0, .35));
+}
+
+@media (max-width: 720px) {
+  .panel {
+    inset: auto 8px 8px 8px;
+    width: auto;
+    max-height: 70dvh;
+    border-radius: 16px 16px 8px 8px;
+  }
+}

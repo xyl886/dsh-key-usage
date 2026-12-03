@@ -17,36 +17,52 @@ import {
   dayKeyOf,
   dayModelPricingRow,
   parseDays,
+  parseMultiFilter,
   parseRatesLimit,
+  parseWindow,
   pricingRowOf,
+  projectMatches,
   ratesNoteOf,
   requireLoopback,
   sendJson,
   shiftedDayKey,
+  type CostFilterInput,
   type RateUsage,
 } from './helpers.js'
 
 /**
  * 每通道单价表：`rates` 与成本计算走同一套匹配（通道内价目 → 同模型官方价目），给的是**此刻生效**的单价
  * （错峰时是错峰价 + `offPeak: true`）；两层都没命中标 `none`（`rates: null`）。
+ *
+ * 用量口径跟随顶部筛选：窗口 = `from`/`to`，通道 / 模型 / 项目与 `/usage` 同一套过滤；
+ * 项目筛选下台账没有 workspace 维度，只取会话事件（与 `/usage` 同规则，响应带 `officialIncomplete`）。
  */
-export async function ratesPayload(context: KeyUsageRouteContext, days: number, limit: number, today: string): Promise<Record<string, unknown>> {
-  const from = shiftedDayKey(-(days - 1))
+export async function ratesPayload(
+  context: KeyUsageRouteContext,
+  options: { from: string; to: string; limit: number; filter: CostFilterInput },
+): Promise<Record<string, unknown>> {
+  const { from, to, limit, filter } = options
   const ledger = context.loadLedger()
   const channels = await context.channelsWithQuota()
   const knownProviders = channels.map((channel) => channel.provider)
   const collection = await context.sessionSource.collect()
-  const merged = mergeDailySeries(
-    aggregateRange(ledger, from, today, null).days,
-    sessionDayRows(collection.records, knownProviders),
-    from,
-    today,
-  )
+  const records = filter.projects === null
+    ? collection.records
+    : (() => {
+      const titles = context.sessionMeta(collection.records.map((record) => record.id)).titles ?? new Map<string, string>()
+      return collection.records.filter((record) => projectMatches(filter, record.workspace, titles))
+    })()
+  const sessionRows = sessionDayRows(records, knownProviders)
+    .filter((row) => filter.providers === null || filter.providers.includes(row.provider))
+  const ledgerDays = filter.projects === null ? aggregateRange(ledger, from, to, filter.providers).days : []
+  const merged = mergeDailySeries(ledgerDays, sessionRows, from, to)
   const now = new Date()
   // 模型集合 = 范围内（台账 + 会话合并口径）出现过的模型
   const usageByProvider = new Map<string, Map<string, RateUsage>>()
   for (const day of merged.days) {
     for (const model of day.models) {
+      if (filter.providers !== null && !filter.providers.includes(model.provider)) continue
+      if (filter.models !== null && !filter.models.includes(model.model)) continue
       let models = usageByProvider.get(model.provider)
       if (models === undefined) {
         models = new Map<string, RateUsage>()
@@ -116,11 +132,16 @@ export async function ratesPayload(context: KeyUsageRouteContext, days: number, 
       currency: currencies.size === 1 ? [...currencies][0] : null,
       models: rankedModels,
       totalTokens: rankedModels.reduce((total, row) => total + row.tokens, 0),
+      /** 该窗口内命中的模型总数（`models` 被 `limit` 截断时，界面要如实说明只显示前 N 个）。 */
+      totalModels: models.size,
+      truncated: models.size > rankedModels.length,
     }
   }).sort((first, second) => second.totalTokens - first.totalTokens)
   return {
     from,
-    to: today,
+    to,
+    limit,
+    officialIncomplete: filter.projects !== null,
     channels: channelRows.map(({ totalTokens, ...channel }) => channel),
   }
 }
@@ -205,9 +226,22 @@ export function registerPricingRoutes(context: KeyUsageRouteContext): void {
     handler: async (request, response) => {
       if (!requireLoopback(request, response)) return
       const url = new URL(request.url ?? '/', 'http://localhost')
-      const days = parseDays(url.searchParams.get('days'))
-      const limit = parseRatesLimit(url.searchParams.get('limit'))
-      sendJson(response, 200, await ratesPayload(context, days, limit, dayKeyOf(new Date())))
+      const today = dayKeyOf(new Date())
+      // 窗口优先用 from/to（跟随顶部范围）；只给 days 时按「近 N 天」兜底（旧调用方）
+      const window = parseWindow(url.searchParams.get('from'), url.searchParams.get('to'))
+      const from = window?.from ?? shiftedDayKey(-(parseDays(url.searchParams.get('days')) - 1))
+      const to = window?.to ?? today
+      const filter: CostFilterInput = {
+        providers: parseMultiFilter(url.searchParams.get('provider')),
+        models: parseMultiFilter(url.searchParams.get('model')),
+        projects: parseMultiFilter(url.searchParams.get('project')),
+      }
+      sendJson(response, 200, await ratesPayload(context, {
+        from,
+        to,
+        limit: parseRatesLimit(url.searchParams.get('limit')),
+        filter,
+      }))
     },
   })
 }

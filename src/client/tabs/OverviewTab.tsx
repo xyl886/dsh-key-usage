@@ -88,7 +88,6 @@ export interface OverviewTabProps {
   /** 保留给父级：见上 */
   onOpenDetail: (provider: string) => void
   /** 保留给父级：见上 */
-  onOpenChannel: (provider: string) => void
   /** 点热力图某天：切到「使用明细」并定位到那一天 */
   onPickDay: (date: string) => void
   /** 当前范围：`total` 画全年热力图，其余画柱状图。没传时按近 30 天（与外壳的默认范围一致）。 */

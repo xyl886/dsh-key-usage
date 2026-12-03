@@ -201,8 +201,27 @@ export const RATES_PATH = '/dsh-key-usage/rates'
 /** 汇率端点：`?refresh=1` 强制走上游。 */
 export const FX_PATH = '/dsh-key-usage/fx'
 
-export function loadRates(days = 30, limit = 20): Promise<RatesResponse | null> {
-  const params = new URLSearchParams({ days: String(days), limit: String(limit) })
+/**
+ * 单价表：窗口与顶部筛选一起传（与 `/usage` 同一套口径），
+ * `provider` 只在需要单通道时传；不传则返回全部通道（卡片上的「未计价」计数要用）。
+ */
+export interface RatesQuery {
+  from?: string
+  to?: string
+  provider?: string
+  model?: string
+  project?: string
+  limit?: number
+}
+
+export function loadRates(query: RatesQuery = {}): Promise<RatesResponse | null> {
+  const params = new URLSearchParams()
+  if (query.from !== undefined && query.from !== '') params.set('from', query.from)
+  if (query.to !== undefined && query.to !== '') params.set('to', query.to)
+  if (query.provider !== undefined && query.provider !== '') params.set('provider', query.provider)
+  if (query.model !== undefined && query.model !== '') params.set('model', query.model)
+  if (query.project !== undefined && query.project !== '') params.set('project', query.project)
+  if (query.limit !== undefined) params.set('limit', String(query.limit))
   return fetchJson<RatesResponse>(RATES_PATH + '?' + params.toString(), RATES_PATH)
 }
 
