@@ -71,6 +71,8 @@ export function QuotaTab(props: {
   /** 由页壳统一取好的单价表（跟随顶部筛选）；不传时本组件自己按近 30 天取一次（浮层 / 旧调用方兜底）。 */
   rates?: RatesResponse | null
   ratesLoading?: boolean
+  /** 浮层模式的关闭入口（窄屏抽屉没有遮罩，必须给一个显式关闭按钮）。 */
+  onClose?: () => void
 }): ReactNode {
   /** 取词：宿主切语言时重渲染（模块级辅助函数直接用 import 的 t） */
   const t = useT()
@@ -142,15 +144,16 @@ export function QuotaTab(props: {
       unpricedCountOf(unpricedEntries, channel.provider),
     ))
     .sort((first, second) => first.rank - second.rank)
-  // 未计价汇总卡只在整页出现：弹窗只讲一个通道，跨通道汇总放进去没有意义
-  // 弹窗模式（只渲染一个通道）恒展开：详情弹窗里不留任何展开项
+  // 未计价汇总卡只在整页出现：浮层只讲一个通道，跨通道汇总放进去没有意义
+  // 浮层模式（只渲染一个通道）只出单价表：卡片本身就在触发它的那一张，重复画一遍纯属噪音
   const openProvider = props.onlyProvider ?? expandedProvider
   const openChannel = shown.find((channel) => channel.provider === openProvider) ?? null
   const drawerId = instanceId + '-rates'
 
   return (
     <div>
-      <div className={[quotaStyles.cardGrid, props.onlyProvider === undefined ? '' : quotaStyles.cardGridSingle].join(' ').trim()}>
+      {props.onlyProvider === undefined && (
+      <div className={quotaStyles.cardGrid}>
         {cards.map((card) => (
           <div className={quotaStyles.chanCard} key={card.key}>
             {card.provider !== null && props.onlyProvider === undefined
@@ -180,15 +183,20 @@ export function QuotaTab(props: {
           </div>
         ))}
       </div>
-      {props.channels.length === 0 && <div className={styles.empty}>{t('o.noChannels')}</div>}
+      )}
+      {props.onlyProvider === undefined && props.channels.length === 0 && <div className={styles.empty}>{t('o.noChannels')}</div>}
 
       {openChannel !== null && (
-        <div id={drawerId} className={quotaStyles.ratePanel}>
+        <div id={drawerId} className={props.onlyProvider === undefined ? quotaStyles.ratePanel : quotaStyles.ratePanelBare}>
           <div className={quotaStyles.ratePanelHead}>
             <b className={quotaStyles.ratePanelTitle}>{openChannel.displayName}</b>
-            {props.onlyProvider === undefined && (
-              <button type="button" className={quotaStyles.ratePanelClose} onClick={() => setExpandedProvider(null)}>{t('dist.hideTable')}</button>
-            )}
+            {props.onlyProvider === undefined
+              ? (
+                <button type="button" className={quotaStyles.ratePanelClose} onClick={() => setExpandedProvider(null)}>{t('dist.hideTable')}</button>
+              )
+              : (props.onClose !== undefined && (
+                <button type="button" className={quotaStyles.ratePanelClose} onClick={props.onClose}>{t('action.close')}</button>
+              ))}
           </div>
           <RateTable
             rows={rateRowsOf(openChannel.provider)}

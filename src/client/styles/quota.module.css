@@ -3,10 +3,8 @@
 /* 网格：卡片最小 320px、吃满剩余宽度（宽屏 3 列、中屏 2 列、窄屏 1 列）；
    间距对齐原型 .chans（10px）；grid-auto-rows 1fr 让同一行卡片等高。 */
 .cardGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(292px, 1fr)); align-items: start; gap: 10px; }
-/* 单通道详情弹窗：只有一张卡，不吃多列网格 */
-.cardGrid.cardGridSingle { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 360px) {
-  .cardGrid, .cardGrid.cardGridSingle { grid-template-columns: minmax(0, 1fr); }
+  .cardGrid { grid-template-columns: minmax(0, 1fr); }
 }
 
 
@@ -63,6 +61,8 @@
   border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 140, .28));
   background: var(--dsw-alias-bg-layer-2, #1d1d22);
 }
+/* 浮层里由浮层本体提供边框 / 背景 / 内边距，单价表不再套第二层 */
+.ratePanelBare { margin-top: 0; padding: 0; border: 0; background: none; border-radius: 0; }
 .ratePanelHead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .ratePanelTitle { font-size: var(--ku-title, 17px); font-weight: 600; color: var(--dsw-alias-label-primary, #e8e8ec); }
 .ratePanelClose {

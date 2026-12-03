@@ -854,6 +854,7 @@ export function KeyUsageSection() {
             reloadToken={pricingRevision}
             rates={rates}
             ratesLoading={ratesLoading}
+            onClose={() => setQuotaPopover(null)}
             onPricingReload={() => setPricingRevision((previous) => previous + 1)}
           />
         </Popover>
